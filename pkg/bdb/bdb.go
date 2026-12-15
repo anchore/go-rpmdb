@@ -114,6 +114,13 @@ func (db *BerkeleyDB) Read() <-chan dbi.Entry {
 			}
 
 			for _, hashPageIndex := range hashPageIndexes {
+				if int(hashPageIndex) >= len(pageData) {
+					entries <- dbi.Entry{
+						Err: fmt.Errorf("hash page index out of range (%+v)", hashPageIndex),
+					}
+					return
+				}
+
 				// the first byte is the page type, so we can peek at it first before parsing further...
 				valuePageType := pageData[hashPageIndex]
 
