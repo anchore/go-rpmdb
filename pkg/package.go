@@ -542,7 +542,7 @@ func (p *PackageInfo) InstalledFileNames() ([]string, error) {
 	var filePaths []string
 	for i, baseName := range p.BaseNames {
 		idx := p.DirIndexes[i]
-		if len(p.DirNames) <= int(idx) {
+		if idx < 0 || len(p.DirNames) <= int(idx) {
 			return nil, fmt.Errorf("invalid rpm %s", p.Name)
 		}
 		dir := p.DirNames[idx]
