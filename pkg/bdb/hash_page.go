@@ -39,7 +39,10 @@ func HashPageValueContent(db *os.File, pageData []byte, hashPageIndex uint16, pa
 		return nil, fmt.Errorf("only HOFFPAGE types supported (%+v)", valuePageType)
 	}
 
-	hashOffPageEntryBuff := pageData[hashPageIndex : hashPageIndex+HashOffPageSize]
+	if int(hashPageIndex)+HashOffPageSize > len(pageData) {
+		return nil, fmt.Errorf("HOFFPAGE entry out of range (%+v)", hashPageIndex)
+	}
+	hashOffPageEntryBuff := pageData[hashPageIndex : int(hashPageIndex)+HashOffPageSize]
 
 	entry, err := ParseHashOffPageEntry(hashOffPageEntryBuff, swapped)
 	if err != nil {
@@ -47,8 +50,15 @@ func HashPageValueContent(db *os.File, pageData []byte, hashPageIndex uint16, pa
 	}
 
 	var hashValue []byte
+	visited := make(map[uint32]struct{})
 
 	for currentPageNo := entry.PageNo; currentPageNo != 0; {
+		// a damaged chain can point back at a page it already read
+		if _, ok := visited[currentPageNo]; ok {
+			return nil, fmt.Errorf("overflow page chain loops (page=%d)", currentPageNo)
+		}
+		visited[currentPageNo] = struct{}{}
+
 		pageStart := pageSize * currentPageNo
 
 		_, err := db.Seek(int64(pageStart), io.SeekStart)
@@ -66,13 +76,17 @@ func HashPageValueContent(db *os.File, pageData []byte, hashPageIndex uint16, pa
 			return nil, fmt.Errorf("failed to parse page=%d: %w", currentPageNo, err)
 		}
 		if currentPage.PageType != OverflowPageType {
-			continue
+			return nil, fmt.Errorf("unexpected page type in overflow chain (page=%d): %+v", currentPageNo, currentPage.PageType)
 		}
 
 		var hashValueBytes []byte
 		if currentPage.NextPageNo == 0 {
 			// this is the last page, the whole page contains content
-			hashValueBytes = currentPageBuff[PageHeaderSize : PageHeaderSize+currentPage.FreeAreaOffset]
+			end := PageHeaderSize + int(currentPage.FreeAreaOffset)
+			if end > len(currentPageBuff) {
+				return nil, fmt.Errorf("overflow page data out of range (page=%d): %+v", currentPageNo, currentPage.FreeAreaOffset)
+			}
+			hashValueBytes = currentPageBuff[PageHeaderSize:end]
 		} else {
 			hashValueBytes = currentPageBuff[PageHeaderSize:]
 		}
@@ -93,7 +107,10 @@ func HashPageValueIndexes(data []byte, entries uint16, swapped bool) ([]uint16, 
 	}
 
 	// Every entry is a 2-byte offset that points somewhere in the current database page.
-	hashIndexSize := entries * HashIndexEntrySize
+	hashIndexSize := int(entries) * HashIndexEntrySize
+	if PageHeaderSize+hashIndexSize > len(data) {
+		return nil, fmt.Errorf("invalid hash index: %d entries do not fit in the page", entries)
+	}
 	hashIndexData := data[PageHeaderSize : PageHeaderSize+hashIndexSize]
 
 	// data is stored in key-value pairs (https://github.com/berkeleydb/libdb/blob/5b7b02ae052442626af54c176335b67ecc613a30/src/dbinc/db_page.h#L591)
