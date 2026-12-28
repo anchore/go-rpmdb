@@ -260,6 +260,25 @@ func Test_parseRSA(t *testing.T) {
 			},
 			want: "RSA/SHA256, Tue Jan  2 16:45:56 2024, Key ID 40bca2b408b40d20",
 		},
+		{
+			// the rocky9 v4 signature above with its algorithm bytes set to
+			// SHA512 (10) and EdDSA (22), which rpm prints as
+			// "EdDSA/SHA512, ..."; parsePGP does not verify the signature
+			name: "v4 signature with SHA512 and EdDSA",
+			ie: indexEntry{
+				Data: withSignatureAlgorithms(t, "8901b304000108001d162104d4bf08ae67a0b4c7a1dbccd240bca2b408b40d20050265943dc4000a091040bca2b408b40d20", 5, 22, 10),
+			},
+			want: "EdDSA/SHA512, Tue Jan  2 16:45:56 2024, Key ID 40bca2b408b40d20",
+		},
+		{
+			// the older v3 RSA header above with its hash algorithm set to
+			// SHA512 (10), as in the Amazon Linux 2023 signatures
+			name: "v3 signature with SHA512",
+			ie: indexEntry{
+				Data: withSignatureAlgorithms(t, "89021503050058d3e39b0946fca2c105b9de0102b12a1000", 18, 1, 10),
+			},
+			want: "RSA/SHA512, Thu Mar 23 15:02:51 2017, Key ID 0946fca2c105b9de",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1033,4 +1052,18 @@ func TestNevra(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pkg.InstalledFiles()
 	require.Error(t, err)
+}
+
+// withSignatureAlgorithms decodes the hex start of a signature packet and sets
+// its public key and hash algorithm bytes, which sit next to each other at
+// offset.
+func withSignatureAlgorithms(t *testing.T, h string, offset int, pubKeyAlgo, hashAlgo byte) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(h)
+	if err != nil {
+		t.Fatalf("failed to decode hex string: %v", err)
+	}
+	b[offset] = pubKeyAlgo
+	b[offset+1] = hashAlgo
+	return b
 }
